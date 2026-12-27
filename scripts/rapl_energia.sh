@@ -1,79 +1,80 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
-OUTPUT_FILE="resultados_energia_testing.csv"
-ITER=5
-ENERGY_PATH="/sys/class/powercap/intel-rapl:0/energy_uj"
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+ITER=${ITER:-5}
+ENERGY_PATH=${ENERGY_PATH:-/sys/class/powercap/intel-rapl:0/energy_uj}
+RANGE_PATH="$(dirname -- "$ENERGY_PATH")/max_energy_range_uj"
+OUTPUT_FILE=${OUTPUT_FILE:-"$ROOT/resultados/local/energia_$(date +%Y%m%d_%H%M%S).csv"}
 
-# Lista de scripts exacta
-SCRIPTS=(
-  "experimentos/lu/32_Frank_lu.jl"
-)
-
-# Verificar acceso a medición de energía
-if [ ! -r "$ENERGY_PATH" ]; then
-  echo "ERROR: No se puede leer $ENERGY_PATH. Ejecute con sudo o cambie permisos."
+error() {
+  printf 'Error: %s\n' "$*" >&2
   exit 1
+}
+
+if [[ $# == 0 || $1 == --help || $1 == -h ]]; then
+  echo "Uso: [ITER=5] [ENERGY_PATH=...] [OUTPUT_FILE=...] bash scripts/rapl_energia.sh programa.jl [...]"
+  echo "Ejemplo: bash scripts/rapl_energia.sh experimentos/aritmetica/suma/*.jl"
+  exit 0
 fi
 
-# Crear CSV con encabezado si no existe
-if [ ! -f "$OUTPUT_FILE" ]; then
-  echo "timestamp,script,iteracion,tiempo_s(segundos),energia_j(julios)" > "$OUTPUT_FILE"
-fi
+[[ $ITER =~ ^[1-9][0-9]*$ ]] || error "ITER debe ser un entero positivo."
+for script in "$@"; do
+  [[ -f $script ]] || error "No se encontró $script."
+  case "$script" in
+    *.jl)  programa=julia ;;
+    *.py)  programa=python3 ;;
+    *.cpp) programa=g++ ;;
+    *) error "Extensión no admitida en $script." ;;
+  esac
+  command -v "$programa" >/dev/null || error "Falta $programa en el PATH."
+done
 
-for script in "${SCRIPTS[@]}"; do
-  echo "=== Procesando: $script ==="
-  ext="${script##*.}"
+leer_contador() {
+  local valor
+  [[ -r $1 ]] || error "No se puede leer $1. Consulta docs/rapl.md."
+  valor=$(<"$1")
+  [[ $valor =~ ^[0-9]+$ ]] || error "Lectura de energía inválida en $1."
+  printf '%s' "$valor"
+}
 
-  # Preparar comando según tipo
-  case "$ext" in
-    cpp)
-      if [ ! -f "$script" ]; then
-        echo "Archivo $script no encontrado, se omite."
-        continue
-      fi
-      bin="./bin_$(basename "$script" .cpp)"
-      if [ ! -x "$bin" ] || [ "$script" -nt "$bin" ]; then
-        echo "Compilando $script..."
-        g++ -O2 -std=c++17 -march=native -pipe -o "$bin" "$script"
-      fi
-      run_cmd=( "$bin" )
-      ;;
-    py)
-      run_cmd=( python3 "$script" )
-      ;;
-    jl)
-      run_cmd=( julia "$script" )
-      ;;
-    *)
-      echo "Extensión $ext no soportada, se omite."
-      continue
+rango=$(leer_contador "$RANGE_PATH")
+(( rango > 0 )) || error "El rango del contador debe ser positivo."
+leer_contador "$ENERGY_PATH" >/dev/null
+mkdir -p -- "$(dirname -- "$OUTPUT_FILE")"
+(set -C; echo "timestamp,script,iteracion,tiempo_s,energia_j" > "$OUTPUT_FILE") ||
+  error "No se pudo crear $OUTPUT_FILE. Elige una ruta nueva."
+
+for script in "$@"; do
+  nombre=$(basename -- "$script")
+  case "$script" in
+    *.jl)  comando=(julia "$script") ;;
+    *.py)  comando=(python3 "$script") ;;
+    *.cpp)
+      bin="$ROOT/resultados/local/bin/${nombre%.cpp}"
+      mkdir -p -- "$(dirname -- "$bin")"
+      g++ -O2 -std=c++17 -march=native -pipe -o "$bin" "$script"
+      comando=("$bin")
       ;;
   esac
 
-  for i in $(seq 1 $ITER); do
-    START=$(cat "$ENERGY_PATH")
-    TIME_START=$(date +%s.%N)
+  for ((i=1; i<=ITER; i++)); do
+    inicio=$(leer_contador "$ENERGY_PATH")
+    t0=$(date +%s.%N)
+    "${comando[@]}" >/dev/null || error "Falló $nombre en la repetición $i."
+    t1=$(date +%s.%N)
+    fin=$(leer_contador "$ENERGY_PATH")
 
-    "${run_cmd[@]}" > /dev/null 2>&1
-
-    TIME_END=$(date +%s.%N)
-    END=$(cat "$ENERGY_PATH")
-
-    DELTA_UJ=$((END - START))
-    if [ "$DELTA_UJ" -lt 0 ]; then
-      DELTA_UJ=$(( END + (1<<32) - START ))
+    delta=$((fin - inicio))
+    if (( delta < 0 )); then
+      delta=$((delta + rango))
     fi
-
-    ENERGY_J=$(awk -v d="$DELTA_UJ" 'BEGIN{printf "%.6f", d/1000000}')
-    DURATION=$(awk -v a="$TIME_START" -v b="$TIME_END" 'BEGIN{printf "%.6f", b - a}')
-    TIMESTAMP=$(date -Iseconds)
-
-    echo "$TIMESTAMP,$script,$i,$DURATION,$ENERGY_J" >> "$OUTPUT_FILE"
-
-    printf "\r%s  iter %3d  t=%8s s  e=%8s J" "$script" "$i" "$DURATION" "$ENERGY_J"
+    energia=$(awk -v d="$delta" 'BEGIN {printf "%.6f", d / 1000000}')
+    tiempo=$(awk -v a="$t0" -v b="$t1" 'BEGIN {printf "%.6f", b - a}')
+    printf '%s,"%s",%d,%s,%s\n' "$(date -Iseconds)" "${nombre//\"/\"\"}" "$i" "$tiempo" "$energia" >> "$OUTPUT_FILE"
+    printf '%s  %d/%d  %s s  %s J\n' "$nombre" "$i" "$ITER" "$tiempo" "$energia"
   done
-  echo -e "\nHecho con $script"
 done
 
-echo "✅ Resultados guardados en $OUTPUT_FILE"
+echo "Resultados guardados en $OUTPUT_FILE"
