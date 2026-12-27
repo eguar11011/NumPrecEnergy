@@ -7,7 +7,7 @@ ENERGY_PATH="/sys/class/powercap/intel-rapl:0/energy_uj"
 
 # Lista de scripts exacta
 SCRIPTS=(
-  "32_Frank_lu.jl"
+  "experimentos/lu/32_Frank_lu.jl"
 )
 
 # Verificar acceso a medición de energía
