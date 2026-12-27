@@ -17,7 +17,7 @@ function frank(n::Int, T=Float32)
 end
 
 # Parámetros
-n = 1_000_0
+n = 10_000
 A32 = frank(n, Float32)
 x_true64 = ones(Float64, n)   # solución exacta
 b32 = A32 * ones(Float32, n)
@@ -72,7 +72,8 @@ forward_error, backward_error, condA = refinamiento_frank(n)
 
 header = ["n" "forward_error" "backward_error" "cond"]
 data   = [n forward_error backward_error condA]
-writedlm("refinamiento32.csv", vcat(header, data), ',')
+salida = mkpath(joinpath(@__DIR__, "..", "..", "resultados", "local", "lu"))
+writedlm(joinpath(salida, "refinamiento32.csv"), vcat(header, data), ',')
 
 
 println("Resultados (Float32 - Refinado en Float64):")

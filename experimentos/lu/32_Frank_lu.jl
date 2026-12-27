@@ -1,5 +1,6 @@
 using LinearAlgebra
 using DelimitedFiles
+using CUDA: CuArray
 
 # Construcción de la matriz de Frank (n x n)
 function frank(n::Int, T=Float32)
@@ -17,7 +18,7 @@ function frank(n::Int, T=Float32)
 end
 
 # Parámetros
-n = 1_000_0 
+n = 10_000
 A = frank(n, Float32)
 x_true = ones(Float32, n)
 b = A * x_true
@@ -26,7 +27,7 @@ A_gpu = CuArray(A)
 b_gpu = CuArray(b)
 # Resolver con LU
 F = lu(A_gpu)
-x = F \ b_gpu
+x = Array(F \ b_gpu)  # Calcular los errores con A, b y x_true en la CPU.
 
 # Errores
 forward_error = norm(x - x_true) / norm(x_true)
@@ -37,7 +38,8 @@ condA = 0
 header = ["n" "forward_error" "backward_error" "cond"]
 data   = [n forward_error backward_error condA]
 
-writedlm("result32.csv", vcat(header, data), ',')
+salida = mkpath(joinpath(@__DIR__, "..", "..", "resultados", "local", "lu"))
+writedlm(joinpath(salida, "result32.csv"), vcat(header, data), ',')
 
 
 println("Resultados (Float32):")

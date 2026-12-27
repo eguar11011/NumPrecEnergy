@@ -17,7 +17,7 @@ function frank(n::Int, T=Float64)
 end
 
 # Parámetros
-n = 1_000_0
+n = 10_000
 A = frank(n, Float64)
 x_true = ones(Float64, n)
 b = A * x_true
@@ -35,7 +35,8 @@ condA = 0
 header = ["n" "forward_error" "backward_error" "cond"]
 data   = [n forward_error backward_error condA]
 
-writedlm("result64.csv", vcat(header, data), ',')
+salida = mkpath(joinpath(@__DIR__, "..", "..", "resultados", "local", "lu"))
+writedlm(joinpath(salida, "result64.csv"), vcat(header, data), ',')
 
 println("Resultados (Float64):")
 println("Forward error  = $forward_error")
